@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Masalsı Bahçe - Profesyonel 3D</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0d1117; font-family: 'Georgia', serif; }
+        canvas { display: block; }
+        
+        /* Yükleme Ekranı */
+        #loader-container {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #0d1117; display: flex; justify-content: center; align-items: center;
+            flex-direction: column; z-index: 9999; transition: opacity 1s ease;
+        }
+        .spinner {
+            border: 4px solid rgba(255, 215, 0, 0.1);
+            border-top: 4px solid #ffd700;
+            border-radius: 50%;
+            width: 50px; height: 50px;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        #loader-text { color: #ffd700; font-size: 20px; letter-spacing: 2px; text-shadow: 0 0 10px rgba(255,215,0,0.5); }
+
+        /* Arayüz */
+        #ui-container { position: absolute; bottom: 30px; width: 100%; display: flex; justify-content: center; gap: 15px; z-index: 10; pointer-events: none; }
+        .control-btn {
+            pointer-events: auto; background: rgba(15, 15, 15, 0.7); color: #e0e0e0;
+            border: 1px solid rgba(255, 215, 0, 0.4); padding: 15px 25px; border-radius: 30px;
+            font-size: 16px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+            cursor: pointer; transition: all 0.2s ease; font-family: sans-serif; font-weight: bold;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5); user-select: none;
+        }
+        .control-btn:active { background: rgba(255, 215, 0, 0.8); color: #000; transform: scale(0.95); }
+        
+        #info-text {
+            position: absolute; top: 20px; width: 100%; text-align: center; color: rgba(255,255,255,0.7);
+            text-shadow: 0 2px 4px black; font-size: 14px; z-index: 10; pointer-events: none; font-family: sans-serif;
+        }
+    </style>
+    <!-- Three.js Çekirdek Kütüphanesi -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="loader-container">
+        <div class="spinner"></div>
+        <div id="loader-text">Bahçe Hazırlanıyor...</div>
+    </div>
+
+    <div id="info-text">Etrafı görmek için ekranı sürükleyin</div>
+
+    <div id="ui-container">
+        <button class="control-btn" id="btnLeft">◀ Sola</button>
+        <button class="control-btn" id="btnFwd">Yürü ▲</button>
+        <button class="control-btn" id="btnRight">Sağa ▶</button>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. SAHNE, KAMERA VE RENDERER AYARLARI
+        // ==========================================
+        const scene = new THREE.Scene();
+        // Gün batımı / Altın saatler atmosferi için renk
+        scene.background = new THREE.Color(0x1a1a2e); 
+        // Sis efekti ile derinlik kat (Uzaktaki ağaçları yumuşatır)
+        scene.fog = new THREE.FogExp2(0x1a1a2e, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 3, 18); // Bahçenin girişinde başla
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Mobil için performans optimizasyonu
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap; // Yumuşak gölgeler
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.2;
+        document.body.appendChild(renderer.domElement);
+
+        // ==========================================
+        // 2. PROFESYONEL IŞIKLANDIRMA
+        // ==========================================
+        // Genel loş ışık
+        const ambientLight = new THREE.AmbientLight(0x404060, 0.6);
+        scene.add(ambientLight);
+
+        // Ay / Güneş Işığı (Arka plandan vuran mavi ışık)
+        const moonLight = new THREE.DirectionalLight(0xaabbff, 1.2);
+        moonLight.position.set(-15, 25, -15);
+        moonLight.castShadow = true;
+        moonLight.shadow.mapSize.width = 1024;
+        moonLight.shadow.mapSize.height = 1024;
+        moonLight.shadow.camera.near = 0.5;
+        moonLight.shadow.camera.far = 80;
+        moonLight.shadow.camera.left = -30;
+        moonLight.shadow.camera.right = 30;
+        moonLight.shadow.camera.top = 30;
+        moonLight.shadow.camera.bottom = -30;
+        moonLight.shadow.bias = -0.001;
+        scene.add(moonLight);
+
+        // Evden yayılan sıcak, sarı/turuncu ışık
+        const houseLight = new THREE.PointLight(0xffaa55, 2.5, 35);
+        houseLight.position.set(0, 4, 0);
+        houseLight.castShadow = true;
+        scene.add(houseLight);
+
+        // ==========================================
+        // 3. DOKULAR (Prosedürel - Kodla Üretilen)
+        // ==========================================
+        // Taş dokusu oluşturucu
+        function createStoneTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512; canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#5a5a5a'; // Ana taş rengi
+            ctx.fillRect(0, 0, 512, 512);
+            
+            // Taş bloklarını çiz
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 4;
+            for(let y=0; y<512; y+=64) {
+                for(let x=0; x<512; x+=128) {
+                    // Tuğla örgüsü şeklinde kaydır
+                    let offset = (y % 128 === 0) ? 0 : 64;
+                    ctx.fillStyle = Math.random() > 0.5 ? '#6a6a6a' : '#4a4a4a';
+                    ctx.fillRect(x + offset, y, 124, 60);
+                    ctx.strokeRect(x + offset, y, 124, 60);
+                }
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(2, 2);
+            return tex;
+        }
+
+        // Yaprak / Sarmaşık dokusu oluşturucu
+        function createLeafTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0,0,128,128);
+            // Rastgele yeşil yaprak şekilleri çiz
+            for(let i=0; i<30; i++) {
+                ctx.fillStyle = `rgb(${20 + Math.random()*40}, ${60 + Math.random()*80}, ${20 + Math.random()*40})`;
+                ctx.beginPath();
+                ctx.ellipse(Math.random()*128, Math.random()*128, Math.random()*15+5, Math.random()*10+5, Math.random()*Math.PI, 0, Math.PI*2);
+                ctx.fill();
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        const stoneTexture = createStoneTexture();
+        const leafTexture = createLeafTexture();
+
+        // ==========================================
+        // 4. MALZEMELER
+        // ==========================================
+        const matStone = new THREE.MeshStandardMaterial({ map: stoneTexture, roughness: 0.9, color: 0xaaaaaa });
+        const matWood = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.8 });
+        const matRoof = new THREE.MeshStandardMaterial({ color: 0x4a1515, roughness: 0.9 }); // Koyu kiremit
+        const matPlaster = new THREE.MeshStandardMaterial({ color: 0xd4c4a8, roughness: 0.7 }); // Sıcak sıva
+        const matWindowGlow = new THREE.MeshStandardMaterial({ color: 0xffcc66, emissive: 0xff7700, emissiveIntensity: 1.5 }); // Işıklı pencere
+        const matPath = new THREE.MeshStandardMaterial({ color: 0x2e2e2e, roughness: 1 }); // Taş yol
+        const matGrass = new THREE.MeshStandardMaterial({ color: 0x1a2e1a, roughness: 1 }); // Karanlık çimen
+
+        // ==========================================
+        // 5. ÇEVRE DÜZENLEMESİ (Zemin, Yol)
+        // ==========================================
+        // Zemin
+        const groundGeo = new THREE.PlaneGeometry(200, 200);
+        const ground = new THREE.Mesh(groundGeo, matGrass);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Bahçe Yolu (Eve doğru uzanan)
+        const pathGeo = new THREE.PlaneGeometry(4, 20);
+        const path = new THREE.Mesh(pathGeo, matPath);
+        path.rotation.x = -Math.PI / 2;
+        path.position.set(0, 0.05, 5);
+        path.receiveShadow = true;
+        scene.add(path);
+
+        // ==========================================
+        // 6. EVİN İNŞASI (Detaylı Mimari)
+        // ==========================================
+        const houseGroup = new THREE.Group();
+
+        // A. Temel (Bodrum)
+        const base = new THREE.Mesh(new THREE.BoxGeometry(8, 1.5, 6), matStone);
+        base.position.set(0, 0.75, 0);
+        base.castShadow = true; base.receiveShadow = true;
+        houseGroup.add(base);
+
+        // B. Alt Kat Duvarları
+        const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(7.5, 3, 5.5), matPlaster);
+        lowerWall.position.set(0, 3, 0);
+        lowerWall.castShadow = true; lowerWall.receiveShadow = true;
+        houseGroup.add(lowerWall);
+
+        // C. Üst Kat (Çıkmalı / Ahşap Kaplama)
+        const upperWall = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.5, 6.5), matWood);
+        upperWall.position.set(0, 5.75, 0);
+        upperWall.castShadow = true; upperWall.receiveShadow = true;
+        houseGroup.add(upperWall);
+
+        // D. Çatı
+        const roofGeo = new THREE.ConeGeometry(7.5, 4.5, 4);
+        const roof = new THREE.Mesh(roofGeo, matRoof);
+        roof.position.set(0, 9.25, 0);
+        roof.rotation.y = Math.PI / 4;
+        roof.scale.set(1, 1, 0.8);
+        roof.castShadow = true;
+        houseGroup.add(roof);
+
+        // E. Bacalar
+        const chimney1 = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.5, 0.8), matStone);
+        chimney1.position.set(-2, 10, -1);
+        chimney1.castShadow = true;
+        houseGroup.add(chimney1);
+        
+        const chimney2 = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.5, 0.8), matStone);
+        chimney2.position.set(2, 10, -1);
+        chimney2.castShadow = true;
+        houseGroup.add(chimney2);
+
+        // F. Pencereler (Işıklı)
+        const winGeo = new THREE.BoxGeometry(1.2, 1.5, 0.1);
+        
+        // Alt Kat Pencereler
+        const winL = new THREE.Mesh(winGeo, matWindowGlow);
+        winL.position.set(-2.5, 3, 2.8);
+        houseGroup.add(winL);
+        const winR = new THREE.Mesh(winGeo, matWindowGlow);
+        winR.position.set(2.5, 3, 2.8);
+        houseGroup.add(winR);
+
+        // Üst Kat Pencere
+        const winTop = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.2, 0.1), matWindowGlow);
+        winTop.position.set(0, 5.75, 3.3);
+        houseGroup.add(winTop);
+
+        // G. Kapı
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.5, 0.2), matWood);
+        door.position.set(0, 2, 2.8);
+        houseGroup.add(door);
+
+        scene.add(houseGroup);
+
+        // ==========================================
+        // 7. SARMASIKLAR VE BAHÇE BİTKİLERİ
+        // ==========================================
+        // Evin duvarlarına ve çatısına yayılmış sarmaşıklar (Parçacık sistemi)
+        const leafCount = 2000;
+        const leafGeo = new THREE.BufferGeometry();
+        const leafPositions = new Float32Array(leafCount * 3);
+
+        for (let i = 0; i < leafCount; i++) {
+            let x, y, z;
+            // Rastgele duvarlara dağıt
+            if (Math.random() > 0.5) {
+                // Yan duvarlar
+                x = (Math.random() > 0.5 ? 1 : -1) * (4.25 + Math.random() * 0.2); // Biraz dışarı taşsın
+                z = (Math.random() - 0.5) * 6;
+                y = Math.random() * 7;
+            } else {
+                // Ön duvar
+                z = 3.25 + Math.random() * 0.2;
+                x = (Math.random() - 0.5) * 8;
+                y = Math.random() * 7;
+            }
+            leafPositions[i * 3] = x;
+            leafPositions[i * 3 + 1] = y;
+            leafPositions[i * 3 + 2] = z;
+        }
+        leafGeo.setAttribute('position', new THREE.BufferAttribute(leafPositions, 3));
+        const leafMaterial = new THREE.PointsMaterial({
+            size: 0.8, map: leafTexture, transparent: true, alphaTest: 0.5,
+            depthWrite: false, color: 0x55aa55, blending: THREE.NormalBlending
+        });
+        const ivy = new THREE.Points(leafGeo, leafMaterial);
+        scene.add(ivy);
+
+        // Bahçe Çalıları
+        for(let i=0; i<50; i++) {
+            const bushGeo = new THREE.DodecahedronGeometry(0.4 + Math.random() * 0.6);
+            const bushMat = new THREE.MeshStandardMaterial({ color: 0x1e3b1e, roughness: 1 });
+            const bush = new THREE.Mesh(bushGeo, bushMat);
+            
+            // Yolun kenarlarına yerleştir
+            const xPos = (Math.random() > 0.5 ? 1 : -1) * (3 + Math.random() * 6);
+            const zPos = 10 - Math.random() * 18;
+            
+            bush.position.set(xPos, 0.3, zPos);
+            bush.castShadow = true;
+            bush.receiveShadow = true;
+            scene.add(bush);
+        }
+
+        // ==========================================
+        // 8. AĞAÇLAR VE KÜMES
+        // ==========================================
+        // Ağaç Yapıcı Fonksiyon
+        function createTree(x, z) {
+            const treeGroup = new THREE.Group();
+            // Gövde
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 3.5, 8), matWood);
+            trunk.position.y = 1.75;
+            trunk.castShadow = true;
+            treeGroup.add(trunk);
+            
+            // Yapraklar (Koyu yeşil, düzensiz şekiller)
+            const leafMat = new THREE.MeshStandardMaterial({ color: 0x2e4e2e, roughness: 1, flatShading: true });
+            for(let i=0; i<4; i++) {
+                const leaf = new THREE.Mesh(new THREE.DodecahedronGeometry(1 + Math.random()), leafMat);
+                leaf.position.set((Math.random()-0.5)*1.5, 3.5 + Math.random()*1.5, (Math.random()-0.5)*1.5);
+                leaf.castShadow = true;
+                treeGroup.add(leaf);
+            }
+            treeGroup.position.set(x, 0, z);
+            scene.add(treeGroup);
+        }
+
+        // Bahçeye Ağaçlar Dikelim
+        createTree(-8, -5);
+        createTree(8, -8);
+        createTree(-10, 4);
+        createTree(9, 2);
+        createTree(-6, 9);
+
+        // KÜMES İNŞASI (Sağ tarafa)
+        const chickenCoop = new THREE.Group();
+        // Ahşap Taban
+        const coopBase = new THREE.Mesh(new THREE.BoxGeometry(3, 1.5, 2.5), matWood);
+        coopBase.position.y = 0.75;
+        coopBase.castShadow = true; coopBase.receiveShadow = true;
+        chickenCoop.add(coopBase);
+        // Kümes Çatısı
+        const coopRoof = new THREE.Mesh(new THREE.ConeGeometry(2.5, 1.5, 4), matRoof);
+        coopRoof.position.y = 2.25;
+        coopRoof.rotation.y = Math.PI/4;
+        coopRoof.castShadow = true;
+        chickenCoop.add(coopRoof);
+        // Küçük Kapı
+        const coopDoor = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.1), matStone);
+        coopDoor.position.set(0, 0.5, 1.3);
+        chickenCoop.add(coopDoor);
+
+        chickenCoop.position.set(8, 0, 6); // Konumlandır
+        chickenCoop.rotation.y = -Math.PI / 6; // Hafif açı ver
+        scene.add(chickenCoop);
+
+        // ==========================================
+        // 9. HAREKETLİ ATEŞ BÖCEKLERİ (Sihirli Dokunuş)
+        // ==========================================
+        const fireflyCount = 150;
+        const fireflyGeo = new THREE.BufferGeometry();
+        const fireflyPositions = new Float32Array(fireflyCount * 3);
+        const fireflySpeeds = [];
+
+        for(let i=0; i<fireflyCount; i++) {
+            fireflyPositions[i*3] = (Math.random() - 0.5) * 40;
+            fireflyPositions[i*3+1] = Math.random() * 10 + 1;
+            fireflyPositions[i*3+2] = (Math.random() - 0.5) * 40;
+            fireflySpeeds.push({
+                x: (Math.random() - 0.5) * 0.02,
+                y: (Math.random() - 0.5) * 0.02,
+                z: (Math.random() - 0.5) * 0.02
+            });
+        }
+        fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
+        const fireflyMat = new THREE.PointsMaterial({
+            color: 0xffdd55, size: 0.4, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+        });
+        const fireflies = new THREE.Points(fireflyGeo, fireflyMat);
+        scene.add(fireflies);
+
+        // ==========================================
+        // 10. KONTROLLER VE ETKİLEŞİM
+        // ==========================================
+        let moveForward = false;
+        let turnLeft = false;
+        let turnRight = false;
+        
+        // Butonları Dinle
+        const bindButton = (id, stateVar, value) => {
+            const btn = document.getElementById(id);
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); window[stateVar] = value; }, {passive: false});
+            btn.addEventListener('touchend', () => window[stateVar] = false);
+            btn.addEventListener('mousedown', () => window[stateVar] = value);
+            btn.addEventListener('mouseup', () => window[stateVar] = false);
+            btn.addEventListener('mouseleave', () => window[stateVar] = false);
+        };
+
+        bindButton('btnFwd', 'moveForward', true);
+        bindButton('btnLeft', 'turnLeft', true);
+        bindButton('btnRight', 'turnRight', true);
+
+        // Ekranı Kaydırarak Bakma (Mouse ve Touch)
+        let isDragging = false;
+        let previousX = 0;
+        
+        const handleDragStart = (x) => { isDragging = true; previousX = x; };
+        const handleDragMove = (x) => {
+            if(isDragging) {
+                const deltaX = x - previousX;
+                camera.rotation.y -= deltaX * 0.005;
+                previousX = x;
+            }
+        };
+        const handleDragEnd = () => isDragging = false;
+
+        document.addEventListener('touchstart', (e) => { if(!e.target.classList.contains('control-btn')) handleDragStart(e.touches[0].pageX); });
+        document.addEventListener('touchmove', (e) => handleDragMove(e.touches[0].pageX));
+        document.addEventListener('touchend', handleDragEnd);
+
+        document.addEventListener('mousedown', (e) => { if(!e.target.classList.contains('control-btn')) handleDragStart(e.pageX); });
+        document.addEventListener('mousemove', (e) => handleDragMove(e.pageX));
+        document.addEventListener('mouseup', handleDragEnd);
+
+        // ==========================================
+        // 11. ANİMASYON DÖNGÜSÜ
+        // ==========================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const time = clock.getElapsedTime();
+
+            // Kamera Dönüşü
+            if(turnLeft) camera.rotation.y += 2.0 * delta;
+            if(turnRight) camera.rotation.y -= 2.0 * delta;
+
+            // Yürüme Mantığı ve Çarpışma Kontrolü
+            if(moveForward) {
+                const direction = new THREE.Vector3();
+                camera.getWorldDirection(direction);
+                direction.y = 0;
+                direction.normalize();
+                
+                const speed = 8 * delta;
+                const nextPos = camera.position.clone().add(direction.multiplyScalar(speed));
+                
+                // Sınırlar: Bahçe çitleri (x: -15, 15 / z: -15, 18)
+                if
